@@ -1,0 +1,60 @@
+name: Set up Lexiploy CLI
+description: Install the Lexiploy CLI to push, translate, publish and pull i18next translations
+author: Lexiploy
+branding:
+  icon: globe
+  color: blue
+inputs:
+  version:
+    description: CLI version, for example 0.4.0. Default is the latest release.
+    required: false
+    default: latest
+outputs:
+  version:
+    description: The installed version
+    value: ${{ steps.install.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) asset=lexiploy-x86_64-unknown-linux-musl.tar.gz ;;
+          Linux-ARM64) asset=lexiploy-aarch64-unknown-linux-musl.tar.gz ;;
+          macOS-X64) asset=lexiploy-x86_64-apple-darwin.tar.gz ;;
+          macOS-ARM64) asset=lexiploy-aarch64-apple-darwin.tar.gz ;;
+          Windows-X64 | Windows-ARM64) asset=lexiploy-x86_64-pc-windows-msvc.zip ;;
+          *) echo "::error::Lexiploy CLI has no build for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        version="${INPUT_VERSION#v}"
+        if [ "$version" = "latest" ] || [ -z "$version" ]; then
+          version=$(gh release view --repo lexiploy-dev/cli --json tagName --jq .tagName)
+          version="${version#v}"
+        fi
+        if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          echo "::error::Invalid version: $version"
+          exit 1
+        fi
+        dir="$RUNNER_TOOL_CACHE/lexiploy/$version"
+        if [ ! -x "$dir/lexiploy" ] && [ ! -f "$dir/lexiploy.exe" ]; then
+          tmp="$RUNNER_TEMP/lexiploy-$version"
+          mkdir -p "$tmp" "$dir"
+          url="https://github.com/lexiploy-dev/cli/releases/download/v$version/$asset"
+          curl -sSfL --retry 3 -o "$tmp/$asset" "$url"
+          curl -sSfL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256"
+          expected=$(cut -d ' ' -f 1 < "$tmp/$asset.sha256")
+          if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1); else actual=$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1); fi
+          if [ "$expected" != "$actual" ]; then echo "::error::Checksum mismatch for $asset"; exit 1; fi
+          case "$asset" in
+            *.zip) unzip -q -o "$tmp/$asset" lexiploy.exe -d "$dir" ;;
+            *) tar -xzf "$tmp/$asset" -C "$dir" lexiploy ;;
+          esac
+        fi
+        echo "$dir" >> "$GITHUB_PATH"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "Lexiploy CLI $version"
