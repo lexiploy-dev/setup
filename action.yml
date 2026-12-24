@@ -51,7 +51,16 @@ runs:
           if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum < "$tmp/$asset" | cut -d ' ' -f 1); else actual=$(shasum -a 256 < "$tmp/$asset" | cut -d ' ' -f 1); fi
           if [ "$expected" != "$actual" ]; then echo "::error::Checksum mismatch for $asset"; exit 1; fi
           case "$asset" in
-            *.zip) unzip -q -o "$tmp/$asset" lexiploy.exe -d "$dir" ;;
+            *.zip)
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -q -o "$tmp/$asset" lexiploy.exe -d "$dir"
+              else
+                # Git Bash on current Windows runners has no unzip; PowerShell does.
+                ZIP="$(cygpath -w "$tmp/$asset")" OUT="$(cygpath -w "$tmp/unzipped")" powershell -NoProfile -NonInteractive -Command \
+                  'Expand-Archive -LiteralPath $env:ZIP -DestinationPath $env:OUT -Force'
+                mv "$tmp/unzipped/lexiploy.exe" "$dir/lexiploy.exe"
+              fi
+              ;;
             *) tar -xzf "$tmp/$asset" -C "$dir" lexiploy ;;
           esac
         fi
